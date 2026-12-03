@@ -170,6 +170,18 @@
             border-color: var(--teal);
         }
         .big-input { font-size: 1rem; letter-spacing: 0.02em; }
+        textarea.big-input {
+            width: 100%;
+            border: 2px solid var(--line);
+            border-radius: 12px;
+            padding: 10px 12px;
+            background: #fff;
+            font: inherit;
+            line-height: 1.4;
+            resize: vertical;
+            min-height: 46px;
+        }
+        textarea.big-input:focus { outline: none; border-color: var(--teal); }
 
         /* Segmentknoppen (bv. Letters / Cijfers) */
         .segment {
@@ -270,6 +282,7 @@
         }
         .tiles .sep { font-size: 1.6rem; padding: 8px 2px; white-space: pre; }
         .tiles .space { width: 14px; }
+        .tiles .newline { flex-basis: 100%; height: 0; }
         .mini-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
         .mini {
             border: 1px solid var(--line);
@@ -831,7 +844,7 @@
                 sleep: {
                     text: "", mode: "letters", gaps: [], extras: [], order: [], sorted: false,
                     mix: true, weg: true, klank: false, woord: false, luister: false,
-                    elkwoord: false, grootte: 100,
+                    elkwoord: false, grootte: 100, uitlijning: "midden",
                 },
                 flitser: {
                     soort: "klanken", items: [], woorden: "", samen: 1,
@@ -1670,10 +1683,21 @@
             $("#form").innerHTML = `
                 <label class="field">
                     <span>Woord, zin of getallen</span>
-                    <input type="text" id="s-text" class="big-input" value="${escapeHtml(s.text)}"
-                        autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="bv. kraan, Ik drink koffie. of 51 52 53">
-                    <p class="hint">Typ het woord, de zin of de getallenreeks en kies de kaartjes hieronder.</p>
+                    <textarea id="s-text" class="big-input" rows="${Math.min(6, Math.max(1, s.text.split("\n").length))}"
+                        autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="bv. kraan, Ik drink koffie. of 51 52 53">${escapeHtml(s.text)}</textarea>
+                    <p class="hint">Typ het woord, de zin of de getallenreeks en kies de kaartjes hieronder. Met Enter begin je een nieuwe regel.</p>
                 </label>
+                <div class="mini-actions" id="s-lines-box">
+                    <button class="mini" data-s="lines">Elke zin op een nieuwe regel</button>
+                    <button class="mini" data-s="oneline">Alles op één regel</button>
+                </div>
+                <div id="s-align-box" style="margin:10px 0 12px">
+                    <div class="label">Uitlijning van de zin</div>
+                    <div class="segment" role="group" aria-label="Uitlijning" id="s-align">
+                        <button data-salign="midden">Midden</button>
+                        <button data-salign="links">Links</button>
+                    </div>
+                </div>
                 <div class="audio-check" id="s-text-audio"></div>
                 <div id="s-mode-box" class="hidden" style="margin-bottom:12px">
                     <div class="label">Vakjes voor</div>
@@ -1720,6 +1744,7 @@
                 ${textSizeHtml("s-grootte")}`;
 
             $("#s-text").addEventListener("input", (event) => {
+                event.target.rows = Math.min(6, Math.max(1, event.target.value.split("\n").length));
                 const oldTokens = sleepTokens(s.text.trim(), sleepMode()).filter((t) => t.type === "unit").map((t) => t.text).join("|");
                 const wasNumbers = sleepIsNumberRow(s.text);
                 s.text = event.target.value;
@@ -1801,6 +1826,16 @@
             } else if (data.s === "own") {
                 addSleepExtras();
                 return;
+            } else if (data.s === "lines" || data.s === "oneline") {
+                // Alleen spaties en Enters veranderen: de gekozen vakjes blijven.
+                s.text = data.s === "lines"
+                    ? s.text.replace(/([.?!]\]?)[ \t]+(?=\S)/g, "$1\n")
+                    : s.text.replace(/[ \t]*\n\s*/g, " ");
+                const area = $("#s-text");
+                area.value = s.text;
+                area.rows = Math.min(6, Math.max(1, s.text.split("\n").length));
+            } else if (data.salign) {
+                s.uitlijning = data.salign;
             } else if (data.extra !== undefined) {
                 s.extras = s.extras.filter((card) => card !== data.extra);
             } else if (data.card !== undefined) {
@@ -1820,6 +1855,11 @@
             const raw = sleepIsRaw();
             const sentence = sleepIsSentence();
             $("#s-mode-box").classList.toggle("hidden", raw || !sentence);
+            $("#s-lines-box").classList.toggle("hidden", !sentence);
+            $("#s-align-box").classList.toggle("hidden", !sentence);
+            document.querySelectorAll("#s-align button").forEach((button) => {
+                button.setAttribute("aria-pressed", String(button.dataset.salign === (s.uitlijning || "midden")));
+            });
             document.querySelectorAll("#s-mode button").forEach((button) => {
                 button.setAttribute("aria-pressed", String(button.dataset.mode === s.mode));
             });
@@ -1856,6 +1896,7 @@
                 $("#s-tiles").innerHTML = tokens.length
                     ? tokens.map((token) => {
                         if (token.type === "sep") {
+                            if (token.text.includes("\n")) return `<span class="newline"></span>`;
                             return /^\s+$/.test(token.text)
                                 ? `<span class="space"></span>`
                                 : `<span class="sep">${escapeHtml(token.text)}</span>`;
@@ -1917,6 +1958,7 @@
             if (s.elkwoord && sleepIsSentence()) url += "&elkwoord=ja";
             if (s.woord && !numbers) url += "&woord=ja";
             if (s.luister && !numbers) url += "&luister=ja";
+            if (s.uitlijning === "links" && sleepIsSentence()) url += "&uitlijning=links";
             url += textSizePart(s);
             return { url, warning };
         }
@@ -4303,6 +4345,7 @@
                     luister: yes("luister"),
                     elkwoord: yes("elkwoord"),
                     grootte: readTextSize(get("grootte")),
+                    uitlijning: get("uitlijning").toLowerCase() === "links" ? "links" : "midden",
                 });
                 const { answers } = sleepExercise();
                 state.sleep.extras = unique(keuzes.filter((card) => !answers.includes(card)));
