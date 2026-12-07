@@ -325,12 +325,6 @@
         .sort-group-fields { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(0, 3fr); gap: 10px; }
         .sort-group-fields label.field { margin-bottom: 10px; }
         @media (max-width: 560px) { .sort-group-fields { grid-template-columns: 1fr; } }
-        /* Memory: per paar kaart A en kaart B, apart aan te passen. */
-        .me-pairs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px 8px; align-items: center; }
-        .me-pairs input { padding: 6px 10px; font-size: 0.92rem; }
-        .me-pairs input.own { border-color: var(--ligo-orange); }
-        .me-pairs .pair-arrow { text-align: center; }
-        .me-head { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
         /* Dictee-reeks: woordknop met een klein kruisje ernaast. */
         .d-items { align-items: center; margin-bottom: 6px; }
         .d-item { display: inline-flex; align-items: stretch; }
@@ -851,7 +845,7 @@
                 media: { instructie: "", beeld: "", audio: "" },
                 dictee: {
                     items: [{ word: "", missing: [], beeld: "", audio: "" }],
-                    active: 0, voorbeeld: false, toetsen: "letters", grootte: 100,
+                    active: 0, voorbeeld: false, flits: 0, toetsen: "letters", grootte: 100,
                 },
                 klikklak: { positions: [[], [], []], woorden: true, uit: [], active: 0, onder: "audio" },
                 sleep: {
@@ -1044,6 +1038,13 @@
                 <div class="switches" style="margin-top:16px">
                     ${switchHtml("d-voorbeeld", "Voorbeeldwoord tonen", "Toon het hele woord boven de vakjes.", d.voorbeeld)}
                 </div>
+                <div class="label" style="margin-top:14px">Woord flitsen</div>
+                <div class="segment" role="group" aria-label="Woord flitsen" id="d-flits">
+                    ${[0, 1, 2, 3, 4, 5].map((s) => `<button data-flits="${s}" aria-pressed="${(d.flits || 0) === s}">${s ? `${s} s` : "Uit"}</button>`).join("")}
+                </div>
+                <p class="hint">${d.flits
+                    ? `Een knop met een oogje toont het woord ${d.flits} ${d.flits === 1 ? "seconde" : "seconden"}, daarna verdwijnt het. De cursist houdt het woord in het hoofd.`
+                    : "Het woord even tonen en dan laten verdwijnen: de cursist oefent het woord in het hoofd te houden."}</p>
                 <div class="label" style="margin-top:16px">Toetsenbord</div>
                 <div class="segment" role="group" aria-label="Toetsenbord" id="d-keys">
                     <button data-keys="letters">Letters</button>
@@ -1067,7 +1068,21 @@
             });
             $("#d-voorbeeld").addEventListener("change", (event) => {
                 d.voorbeeld = event.target.checked;
+                // Voorbeeldwoord en flitsen gaan niet samen.
+                if (d.voorbeeld && d.flits) {
+                    d.flits = 0;
+                    renderTool();
+                    return;
+                }
                 update();
+            });
+            $("#d-flits").addEventListener("click", (event) => {
+                const button = event.target.closest("button[data-flits]");
+                if (!button) return;
+                event.stopPropagation();
+                d.flits = Number(button.dataset.flits);
+                if (d.flits) d.voorbeeld = false;
+                renderTool();
             });
             $("#form").addEventListener("click", dictationClick);
             bindTextSize("d-grootte", d);
@@ -1232,7 +1247,8 @@
             }
             const missing = items.map((item) => item.missing.map((x) => x + 1).join(",")).join("|");
             let url = `${TOOLS.dictee.base}?woord=${words}&ontbreekt=${missing}`;
-            if (d.voorbeeld) url += "&voorbeeld=ja";
+            if (d.flits) url += `&flits=${d.flits}`;
+            else if (d.voorbeeld) url += "&voorbeeld=ja";
             if (d.toetsen !== "letters") url += `&toetsen=${d.toetsen}`;
             url += textSizePart(d);
             return { url, warning };
@@ -2302,8 +2318,9 @@
 
         // ---------- Memory ----------
         // Je typt de woorden (of letters, klanken) van de paren en kiest
-        // één keer wat kaart A en kaart B zijn. Elk kaartje kun je daarna
-        // apart aanpassen (bewaard in 'eigen', per woord).
+        // één keer wat kaart A en kaart B zijn. Alleen een gekozen
+        // suggestie of een geopende link met andere bestanden bewaart iets
+        // per kaartje (in 'eigen', per woord).
 
         const MEMORY_LOOKS = [
             ...ITEM_LOOKS.slice(0, 3),
@@ -2368,12 +2385,8 @@
                 ${memoryLookHtml("me-a-als", MEMORY_LOOKS, m.aAls, "Kaart A")}
                 ${memoryLookHtml("me-b-als", MEMORY_B_LOOKS, m.bAls, "Kaart B")}
                 <p class="hint" id="me-look-hint"></p>
-                <div class="label" style="margin-top:16px">Zo hoort het bij elkaar</div>
-                <p class="hint" style="margin:0 0 8px">Pas een kaartje hier apart aan als het anders moet, bv. <b>b:kat~g:de kat</b> (afbeelding kat, je hoort 'de kat'). Een leeg vak bij kaart B: kaart A ligt er twee keer.</p>
-                <div id="me-pairs"></div>
-                <div class="mini-actions">
-                    <button class="mini" type="button" data-me="reset"${Object.keys(m.eigen).length ? "" : " disabled"}>Aangepaste kaartjes terugzetten</button>
-                </div>
+                ${Object.keys(m.eigen).length ? `<p class="hint" style="margin-top:10px">Enkele kaartjes gebruiken een ander bestand (uit een geopende link of een gekozen suggestie).
+                    <button class="mini" type="button" data-me="reset">Gewoon zoals de woorden</button></p>` : ""}
                 <div class="label" style="margin-top:18px">Kaartjes per rij</div>
                 <select id="me-per" style="max-width:220px">
                     <option value="0">Automatisch</option>
@@ -2409,7 +2422,7 @@
 
             $("#me-woorden").addEventListener("input", (event) => {
                 m.woorden = event.target.value;
-                refreshMemoryPairs();
+                refreshMemoryPerHint();
                 update();
             });
             $("#me-per").addEventListener("change", (event) => {
@@ -2439,15 +2452,6 @@
                 }
                 renderTool();
             });
-            $("#me-pairs").addEventListener("input", (event) => {
-                const input = event.target;
-                if (!input.dataset.side) return;
-                input.classList.toggle("own", setMemoryCard(input.dataset.word, input.dataset.side, input.value));
-                const reset = $('[data-me="reset"]');
-                if (reset) reset.disabled = !Object.keys(m.eigen).length;
-                update();
-            });
-            refreshMemoryPairs();
             refreshMemoryPerHint();
         }
 
@@ -2465,29 +2469,6 @@
             } else {
                 box.textContent = "";
             }
-        }
-
-        function refreshMemoryPairs() {
-            const box = $("#me-pairs");
-            if (!box) return;
-            const pairs = memoryPairs();
-            refreshMemoryPerHint();
-            if (!pairs.length) {
-                box.innerHTML = `<span class="hint">Nog niets ingevuld.</span>`;
-                return;
-            }
-            const m = state.memory;
-            const field = (pair, side) => {
-                const value = side === "a" ? pair.a : pair.b;
-                const own = (m.eigen[memoryKey(pair.word)] || {})[side] !== undefined;
-                return `<input type="text" data-word="${escapeHtml(pair.word)}" data-side="${side}" value="${escapeHtml(value)}"
-                    class="${own ? "own" : ""}" autocomplete="off" autocapitalize="off" spellcheck="false"
-                    ${side === "b" ? `placeholder="zelfde als kaart A"` : ""}>`;
-            };
-            box.innerHTML = `<div class="me-pairs">
-                <span class="me-head">Kaart A</span><span></span><span class="me-head">Kaart B</span>
-                ${pairs.map((pair) => `${field(pair, "a")}<span class="pair-arrow">hoort bij</span>${field(pair, "b")}`).join("")}
-            </div>`;
         }
 
         function memoryLink() {
@@ -4562,6 +4543,7 @@
                     items,
                     active: 0,
                     voorbeeld: get("voorbeeld").toLowerCase().startsWith("ja"),
+                    flits: Math.min(5, Math.max(0, Number.parseInt(get("flits"), 10) || 0)),
                     toetsen: ["cijfers", "beide"].includes(get("toetsen").toLowerCase())
                         ? get("toetsen").toLowerCase() : "letters",
                     grootte: readTextSize(get("grootte")),
