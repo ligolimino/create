@@ -869,7 +869,7 @@
                     richting: "horizontaal", nakijken: "einde", luister: false, grootte: 100,
                 },
                 memory: {
-                    woorden: "", aAls: "beeldgeluid", bAls: "zelfde", eigen: {},
+                    woorden: "", aAls: "beeldgeluid", bAls: "zelfde", bestand: {},
                     per: 0, terug: "vanzelf", tonen: 0, luister: false, grootte: 100,
                 },
             };
@@ -883,6 +883,9 @@
                 ["media", "dictee", "klikklak", "sleep", "flitser", "letterbord", "koppel", "sorteer", "memory"].forEach((key) => {
                     state[key] = Object.assign(freshState()[key], saved[key] || {});
                 });
+                // Memory bewaarde eerst hele kaartjes per woord ('eigen'). Die
+                // gingen voor de knoppen Kaart A en B: weg ermee.
+                delete state.memory.eigen;
                 // Vroeger had het dictee maar één woord (word en missing).
                 const oldDictation = saved.dictee || {};
                 if (!Array.isArray(oldDictation.items) && oldDictation.word !== undefined) {
@@ -2318,9 +2321,11 @@
 
         // ---------- Memory ----------
         // Je typt de woorden (of letters, klanken) van de paren en kiest
-        // één keer wat kaart A en kaart B zijn. Alleen een gekozen
-        // suggestie of een geopende link met andere bestanden bewaart iets
-        // per kaartje (in 'eigen', per woord).
+        // één keer wat kaart A en kaart B zijn. De afbeelding en de opname
+        // hebben de naam van het woord. Kies je bij 'Niet gevonden' een
+        // suggestie, dan onthoudt create alleen de andere bestandsnaam
+        // (in 'bestand', per woord): tak → afbeelding tas. De knoppen
+        // Kaart A en Kaart B blijven altijd gelden.
 
         const MEMORY_LOOKS = [
             ...ITEM_LOOKS.slice(0, 3),
@@ -2341,34 +2346,44 @@
             return word.trim().toLowerCase();
         }
 
+        // Vervangt in een kaartje de bestandsnamen: b:tak → b:tas.
+        function memoryFiles(spec, files, luister) {
+            if (!spec || !files) return spec;
+            const parts = spec.split("~").map((part) => {
+                if (files.beeld && /^b:/i.test(part)) return `b:${files.beeld}`;
+                if (files.geluid && /^g:/i.test(part)) return `g:${files.geluid}`;
+                return part;
+            });
+            // Tekst die bij een tik zijn opname laat horen (luister=ja).
+            if (files.geluid && luister && !parts.some((part) => /^[bg]:/i.test(part))) {
+                parts.push(`g:${files.geluid}`);
+            }
+            return parts.join("~");
+        }
+
         // De paren zoals ze in de link komen. b = "" is een identiek paar.
         function memoryPairs() {
             const m = state.memory;
             return itemList(m.woorden).map((word) => {
-                const autoA = itemSpec(word, m.aAls);
-                const autoB = m.bAls === "zelfde" ? "" : itemSpec(word, m.bAls);
-                const own = m.eigen[memoryKey(word)] || {};
+                const files = m.bestand[memoryKey(word)];
+                const b = m.bAls === "zelfde" ? "" : itemSpec(word, m.bAls);
                 return {
                     word,
-                    autoA,
-                    autoB,
-                    a: own.a !== undefined ? own.a : autoA,
-                    b: own.b !== undefined ? own.b : autoB,
+                    a: memoryFiles(itemSpec(word, m.aAls), files, m.luister),
+                    b: memoryFiles(b, files, m.luister),
                 };
             });
         }
 
-        function setMemoryCard(word, side, value) {
+        // Alleen de vervangingen van woorden die nu ingevuld zijn.
+        function memoryFileList() {
             const m = state.memory;
-            const key = memoryKey(word);
-            const pair = memoryPairs().find((p) => memoryKey(p.word) === key);
-            const auto = side === "a" ? pair.autoA : pair.autoB;
-            const own = Object.assign({}, m.eigen[key]);
-            if (value.trim() === auto) delete own[side];
-            else own[side] = value.trim();
-            if (Object.keys(own).length) m.eigen[key] = own;
-            else delete m.eigen[key];
-            return value.trim() !== auto;
+            const words = unique(itemList(m.woorden).map(memoryKey));
+            return words.flatMap((key) => {
+                const files = m.bestand[key] || {};
+                return ["beeld", "geluid"].filter((kind) => files[kind])
+                    .map((kind) => ({ key, kind, name: files[kind] }));
+            });
         }
 
         function renderMemoryForm() {
@@ -2385,8 +2400,10 @@
                 ${memoryLookHtml("me-a-als", MEMORY_LOOKS, m.aAls, "Kaart A")}
                 ${memoryLookHtml("me-b-als", MEMORY_B_LOOKS, m.bAls, "Kaart B")}
                 <p class="hint" id="me-look-hint"></p>
-                ${Object.keys(m.eigen).length ? `<p class="hint" style="margin-top:10px">Enkele kaartjes gebruiken een ander bestand (uit een geopende link of een gekozen suggestie).
-                    <button class="mini" type="button" data-me="reset">Gewoon zoals de woorden</button></p>` : ""}
+                ${memoryFileList().length ? `<div class="label" style="margin-top:14px">Andere bestanden</div>
+                    <div class="chips">${memoryFileList().map((file) => `<button type="button" class="chip removable" data-me-file="${escapeHtml(file.key)}" data-me-kind="${file.kind}"
+                        title="Weghalen: dan weer ${file.kind === "beeld" ? "de afbeelding" : "de opname"} ${escapeHtml(file.key)}">${escapeHtml(file.key)}: ${file.kind === "beeld" ? "afbeelding" : "opname"} ${escapeHtml(file.name)}</button>`).join("")}</div>
+                    <p class="hint">Gekozen bij 'Lijkt erop' of uit een geopende link. Tik om weg te halen.</p>` : ""}
                 <div class="label" style="margin-top:18px">Kaartjes per rij</div>
                 <select id="me-per" style="max-width:220px">
                     <option value="0">Automatisch</option>
@@ -2445,8 +2462,11 @@
                     m.terug = button.dataset.meTerug;
                 } else if (button.dataset.meTonen !== undefined) {
                     m.tonen = Number(button.dataset.meTonen);
-                } else if (button.dataset.me === "reset") {
-                    m.eigen = {};
+                } else if (button.dataset.meFile) {
+                    const files = Object.assign({}, m.bestand[button.dataset.meFile]);
+                    delete files[button.dataset.meKind];
+                    if (Object.keys(files).length) m.bestand[button.dataset.meFile] = files;
+                    else delete m.bestand[button.dataset.meFile];
                 } else {
                     return;
                 }
@@ -2486,26 +2506,6 @@
             if (m.luister) url += "&luister=ja";
             url += textSizePart(m);
             return { url, warning: "" };
-        }
-
-        // Eén kaartje laten verwijzen naar een ander bestand (suggesties
-        // bij 'Niet gevonden'): 'b:kat' wordt 'b:katten'.
-        function pointSpecTo(spec, kind, from, name, luister) {
-            if (!spec) return spec;
-            const parts = spec.split("~");
-            const prefix = kind === "beeld" ? "b:" : "g:";
-            const index = parts.findIndex((part) => part.toLowerCase().startsWith(prefix)
-                && part.slice(2).trim().toLowerCase() === from.toLowerCase());
-            if (index >= 0) {
-                parts[index] = prefix + name;
-                return parts.join("~");
-            }
-            const words = parts.filter((part) => !/^[bg]:/i.test(part)).join(" ").trim();
-            if (kind === "geluid" && luister && words.toLowerCase() === from.toLowerCase()
-                && !parts.some((part) => /^g:/i.test(part))) {
-                return `${spec}~g:${name}`;
-            }
-            return spec;
         }
 
         // ---------- Afbeeldingen en opnames nakijken ----------
@@ -3768,12 +3768,14 @@
             const part = state[state.tool];
             const soundKind = kind === "beeld" ? "beeld" : "geluid";
             if (state.tool === "memory") {
-                memoryPairs().forEach((pair) => {
-                    ["a", "b"].forEach((side) => {
-                        const now = pair[side];
-                        const changed = pointSpecTo(now, soundKind, from, name, part.luister);
-                        if (changed !== now) setMemoryCard(pair.word, side, changed);
-                    });
+                // Bij elk woord dat dit bestand gebruikt, de naam vervangen.
+                const kindKey = kind === "beeld" ? "beeld" : "geluid";
+                itemList(part.woorden).map(memoryKey).forEach((key) => {
+                    const files = part.bestand[key] || {};
+                    const current = (files[kindKey] || key).toLowerCase();
+                    if (current === from.toLowerCase()) {
+                        part.bestand[key] = Object.assign({}, files, { [kindKey]: name });
+                    }
                 });
             } else if (state.tool === "koppel") {
                 part.vast = pointItemTo(part.vast, part.vastAls, soundKind, from, name, part.luister);
@@ -4619,28 +4621,43 @@
                 const pairs = raw("a").map((a, index) => ({ a, b: bRaw[index] || "" })).filter((pair) => pair.a);
                 if (pairs.length < 2) return "In deze memorylink staan geen kaartjes (a=).";
                 state.tool = "memory";
-                const fa = fieldFromItems(pairs.map((pair) => pair.a));
-                const words = itemList(fa.text);
-                // Kaart B: de weergave die het minst apart aangepast moet worden.
-                const looks = MEMORY_B_LOOKS.map((look) => look.value);
-                const misses = (look) => pairs.filter((pair, index) =>
-                    (look === "zelfde" ? "" : itemSpec(words[index] || "", look)) !== pair.b).length;
-                const bLook = looks.reduce((best, look) => (misses(look) < misses(best) ? look : best), "zelfde");
-                const eigen = {};
-                pairs.forEach((pair, index) => {
-                    const word = words[index] || pair.a;
-                    const autoA = itemSpec(word, fa.look);
-                    const autoB = bLook === "zelfde" ? "" : itemSpec(word, bLook);
-                    const own = {};
-                    if (pair.a !== autoA) own.a = pair.a;
-                    if (pair.b !== autoB) own.b = pair.b;
-                    if (Object.keys(own).length) eigen[memoryKey(word)] = own;
+                // Elk kaartje ontleden: tekst, afbeelding, opname. Het woord is
+                // de tekst, anders de opname, anders de afbeelding. Een andere
+                // naam voor de afbeelding of opname wordt een vervanging.
+                const parse = (spec) => {
+                    const parts = spec.split("~").map((x) => x.trim()).filter(Boolean);
+                    const text = parts.filter((x) => !/^[bg]:/i.test(x)).join(" ");
+                    const image = (parts.find((x) => /^b:/i.test(x)) || "").slice(2).trim();
+                    const sound = (parts.find((x) => /^g:/i.test(x)) || "").slice(2).trim();
+                    const look = { t: "tekst", b: "beeld", tb: "tekstbeeld", g: "geluid", tg: "tekstgeluid", bg: "beeldgeluid" }[
+                        (text ? "t" : "") + (image ? "b" : "") + (sound ? "g" : "")] || "tekst";
+                    return { text, image, sound, look };
+                };
+                const mostCommon = (list) => list.sort((x, y) =>
+                    list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
+                const parsedA = pairs.map((pair) => parse(pair.a));
+                const parsedB = pairs.map((pair) => (pair.b ? parse(pair.b) : null));
+                const aLook = mostCommon(parsedA.map((x) => x.look));
+                const bLook = parsedB.every((x) => !x) ? "zelfde" : mostCommon(parsedB.filter(Boolean).map((x) => x.look));
+                const bestand = {};
+                const words = pairs.map((pair, index) => {
+                    const a = parsedA[index];
+                    const b = parsedB[index];
+                    const word = a.text || (b && b.text) || a.sound || (b && b.sound) || a.image || (b && b.image) || pair.a;
+                    const key = memoryKey(word);
+                    const files = {};
+                    [a, b].filter(Boolean).forEach((card) => {
+                        if (card.image && card.image.toLowerCase() !== key) files.beeld = card.image;
+                        if (card.sound && card.sound.toLowerCase() !== key) files.geluid = card.sound;
+                    });
+                    if (Object.keys(files).length) bestand[key] = files;
+                    return word;
                 });
                 state.memory = Object.assign(fresh.memory, {
                     woorden: words.join(", "),
-                    aAls: fa.look,
+                    aAls: aLook,
                     bAls: bLook,
-                    eigen,
+                    bestand,
                     per: Math.min(10, Math.max(0, Number.parseInt(get("per"), 10) || 0)),
                     terug: ["tik", "klik"].includes(get("terug").toLowerCase()) ? "tik" : "vanzelf",
                     tonen: Math.min(30, Math.max(0, Number.parseInt(get("tonen"), 10) || 0)),
