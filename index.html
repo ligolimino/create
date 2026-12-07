@@ -325,6 +325,12 @@
         .sort-group-fields { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(0, 3fr); gap: 10px; }
         .sort-group-fields label.field { margin-bottom: 10px; }
         @media (max-width: 560px) { .sort-group-fields { grid-template-columns: 1fr; } }
+        /* Memory: per paar kaart A en kaart B, apart aan te passen. */
+        .me-pairs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px 8px; align-items: center; }
+        .me-pairs input { padding: 6px 10px; font-size: 0.92rem; }
+        .me-pairs input.own { border-color: var(--ligo-orange); }
+        .me-pairs .pair-arrow { text-align: center; }
+        .me-head { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
         /* Dictee-reeks: woordknop met een klein kruisje ernaast. */
         .d-items { align-items: center; margin-bottom: 6px; }
         .d-item { display: inline-flex; align-items: stretch; }
@@ -578,6 +584,7 @@
                     <button class="tool" data-tool="letterbord"><span class="ico"></span>Letterbord<small>klikken, luisteren, schrijven</small></button>
                     <button class="tool" data-tool="koppel"><span class="ico"></span>Koppelen<small>wat hoort bij elkaar?</small></button>
                     <button class="tool" data-tool="sorteer"><span class="ico"></span>Sorteren<small>kaartjes in groepen</small></button>
+                    <button class="tool" data-tool="memory"><span class="ico"></span>Memory<small>paren zoeken</small></button>
                 </div>
                 <details class="load" style="margin-top:14px">
                     <summary>Een bestaande link aanpassen</summary>
@@ -746,6 +753,12 @@
                 base: `${ROOT}sorteer/`,
                 iframeTitle: "Letterlab sorteren",
             },
+            memory: {
+                title: "Memory: wat hoort bij elkaar?",
+                repo: "memory",
+                base: `${ROOT}memory/`,
+                iframeTitle: "Letterlab memory",
+            },
         };
 
         // Dezelfde klankgroepen als in de tools: de langste eerst.
@@ -861,6 +874,10 @@
                     kopAls: "tekst", kaartAls: "tekst",
                     richting: "horizontaal", nakijken: "einde", luister: false, grootte: 100,
                 },
+                memory: {
+                    woorden: "", aAls: "beeldgeluid", bAls: "zelfde", eigen: {},
+                    per: 0, terug: "vanzelf", tonen: 0, luister: false, grootte: 100,
+                },
             };
         }
 
@@ -869,7 +886,7 @@
             const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
             if (saved && saved.tool) {
                 state = Object.assign(freshState(), saved);
-                ["media", "dictee", "klikklak", "sleep", "flitser", "letterbord", "koppel", "sorteer"].forEach((key) => {
+                ["media", "dictee", "klikklak", "sleep", "flitser", "letterbord", "koppel", "sorteer", "memory"].forEach((key) => {
                     state[key] = Object.assign(freshState()[key], saved[key] || {});
                 });
                 // Vroeger had het dictee maar één woord (word en missing).
@@ -2001,6 +2018,7 @@
                 tekstbeeld: `${text}~b:${name}`,
                 geluid: `g:${name}`,
                 tekstgeluid: `${text}~g:${name}`,
+                beeldgeluid: `b:${name}~g:${name}`,
             }[look] || text;
         }
 
@@ -2020,6 +2038,7 @@
             if (!text && !image && sound) return { look: "geluid", value: sound };
             if (text && image === low && !sound) return { look: "tekstbeeld", value: text };
             if (text && sound === low && !image) return { look: "tekstgeluid", value: text };
+            if (!text && image && sound && image.toLowerCase() === sound.toLowerCase()) return { look: "beeldgeluid", value: image };
             return { look: "", value: spec };
         }
 
@@ -2280,6 +2299,234 @@
             return { url, warning };
         }
 
+
+        // ---------- Memory ----------
+        // Je typt de woorden (of letters, klanken) van de paren en kiest
+        // één keer wat kaart A en kaart B zijn. Elk kaartje kun je daarna
+        // apart aanpassen (bewaard in 'eigen', per woord).
+
+        const MEMORY_LOOKS = [
+            ...ITEM_LOOKS.slice(0, 3),
+            { value: "beeldgeluid", label: "Afbeelding + geluid" },
+            ...ITEM_LOOKS.slice(3),
+        ];
+        const MEMORY_B_LOOKS = [{ value: "zelfde", label: "Zelfde als kaart A" }, ...MEMORY_LOOKS];
+        const MEMORY_MAX_PAIRS = 10;
+
+        function memoryLookHtml(id, looks, current, label) {
+            return `<div class="label" style="margin-top:12px">${label}</div>
+                <div class="segment look-segment" role="group" aria-label="${label}" id="${id}">
+                    ${looks.map((look) => `<button data-melook="${look.value}" aria-pressed="${look.value === current}">${look.label}</button>`).join("")}
+                </div>`;
+        }
+
+        function memoryKey(word) {
+            return word.trim().toLowerCase();
+        }
+
+        // De paren zoals ze in de link komen. b = "" is een identiek paar.
+        function memoryPairs() {
+            const m = state.memory;
+            return itemList(m.woorden).map((word) => {
+                const autoA = itemSpec(word, m.aAls);
+                const autoB = m.bAls === "zelfde" ? "" : itemSpec(word, m.bAls);
+                const own = m.eigen[memoryKey(word)] || {};
+                return {
+                    word,
+                    autoA,
+                    autoB,
+                    a: own.a !== undefined ? own.a : autoA,
+                    b: own.b !== undefined ? own.b : autoB,
+                };
+            });
+        }
+
+        function setMemoryCard(word, side, value) {
+            const m = state.memory;
+            const key = memoryKey(word);
+            const pair = memoryPairs().find((p) => memoryKey(p.word) === key);
+            const auto = side === "a" ? pair.autoA : pair.autoB;
+            const own = Object.assign({}, m.eigen[key]);
+            if (value.trim() === auto) delete own[side];
+            else own[side] = value.trim();
+            if (Object.keys(own).length) m.eigen[key] = own;
+            else delete m.eigen[key];
+            return value.trim() !== auto;
+        }
+
+        function renderMemoryForm() {
+            const m = state.memory;
+            const choice = (name, value, label) =>
+                `<button data-me-${name}="${value}" aria-pressed="${String(m[name]) === String(value)}">${label}</button>`;
+            $("#form").innerHTML = `
+                <p class="hint" style="margin:0 0 12px">Typ de woorden, letters of klanken van de paren, met komma's ertussen. 3 tot 10 paren (6 tot 20 kaartjes).</p>
+                <label class="field">
+                    <span>Paren</span>
+                    <input type="text" id="me-woorden" class="big-input" value="${escapeHtml(m.woorden)}"
+                        autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="bv. kat, vis, maan, boom, roos">
+                </label>
+                ${memoryLookHtml("me-a-als", MEMORY_LOOKS, m.aAls, "Kaart A")}
+                ${memoryLookHtml("me-b-als", MEMORY_B_LOOKS, m.bAls, "Kaart B")}
+                <p class="hint" id="me-look-hint"></p>
+                <div class="label" style="margin-top:16px">Zo hoort het bij elkaar</div>
+                <p class="hint" style="margin:0 0 8px">Pas een kaartje hier apart aan als het anders moet, bv. <b>b:kat~g:de kat</b> (afbeelding kat, je hoort 'de kat'). Een leeg vak bij kaart B: kaart A ligt er twee keer.</p>
+                <div id="me-pairs"></div>
+                <div class="mini-actions">
+                    <button class="mini" type="button" data-me="reset"${Object.keys(m.eigen).length ? "" : " disabled"}>Aangepaste kaartjes terugzetten</button>
+                </div>
+                <div class="label" style="margin-top:18px">Kaartjes per rij</div>
+                <select id="me-per" style="max-width:220px">
+                    <option value="0">Automatisch</option>
+                    ${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}"${m.per === n ? " selected" : ""}>${n}</option>`).join("")}
+                </select>
+                <p class="hint" id="me-per-hint"></p>
+                <div class="label" style="margin-top:14px">Fout paar</div>
+                <div class="segment" role="group" aria-label="Fout paar">
+                    ${choice("terug", "vanzelf", "Draait vanzelf terug")}
+                    ${choice("terug", "tik", "Draait terug bij de volgende tik")}
+                </div>
+                <p class="hint">${m.terug === "tik"
+                    ? "De kaartjes blijven open tot de cursist opnieuw tikt. Zo bepaalt de cursist zelf het tempo."
+                    : "Rood kader, en kort nadat het geluid gedaan is, draaien de kaartjes terug."}</p>
+                <div class="label" style="margin-top:14px">Bij de start</div>
+                <div class="segment" role="group" aria-label="Bij de start">
+                    ${choice("tonen", 0, "Meteen dicht")}
+                    ${choice("tonen", 3, "3 seconden open")}
+                    ${choice("tonen", 5, "5 seconden open")}
+                    ${choice("tonen", 10, "10 seconden open")}
+                </div>
+                <div class="switches" style="margin-top:14px">
+                    ${switchHtml("me-luister", "Woorden en letters laten horen bij het omdraaien",
+                        "Ook zonder gekozen geluid: de opname van het woord of de klank, als die bestaat.", m.luister)}
+                </div>
+                ${textSizeHtml("me-grootte", TEXT_SIZES.slice(0, 2), "Kleiner als je rondom meer ruimte wilt. Groter dan wat past, kan niet.")}
+                <div class="audio-check" id="me-media-check" style="margin-top:14px"></div>`;
+            $("#me-a-als").dataset.key = "aAls";
+            $("#me-b-als").dataset.key = "bAls";
+            $("#me-look-hint").textContent = m.bAls === "zelfde"
+                ? "Elk paar bestaat uit twee dezelfde kaartjes."
+                : "Kaart A en kaart B zijn verschillend, bv. een afbeelding en de opname van het woord.";
+
+            $("#me-woorden").addEventListener("input", (event) => {
+                m.woorden = event.target.value;
+                refreshMemoryPairs();
+                update();
+            });
+            $("#me-per").addEventListener("change", (event) => {
+                m.per = Number(event.target.value);
+                refreshMemoryPerHint();
+                update();
+            });
+            $("#me-luister").addEventListener("change", (event) => {
+                m.luister = event.target.checked;
+                update();
+            });
+            bindTextSize("me-grootte", m);
+            $("#form").addEventListener("click", (event) => {
+                const button = event.target.closest("button");
+                if (!button) return;
+                const group = button.closest(".look-segment");
+                if (button.dataset.melook && group) {
+                    m[group.dataset.key] = button.dataset.melook;
+                } else if (button.dataset.meTerug) {
+                    m.terug = button.dataset.meTerug;
+                } else if (button.dataset.meTonen !== undefined) {
+                    m.tonen = Number(button.dataset.meTonen);
+                } else if (button.dataset.me === "reset") {
+                    m.eigen = {};
+                } else {
+                    return;
+                }
+                renderTool();
+            });
+            $("#me-pairs").addEventListener("input", (event) => {
+                const input = event.target;
+                if (!input.dataset.side) return;
+                input.classList.toggle("own", setMemoryCard(input.dataset.word, input.dataset.side, input.value));
+                const reset = $('[data-me="reset"]');
+                if (reset) reset.disabled = !Object.keys(m.eigen).length;
+                update();
+            });
+            refreshMemoryPairs();
+            refreshMemoryPerHint();
+        }
+
+        function refreshMemoryPerHint() {
+            const box = $("#me-per-hint");
+            if (!box) return;
+            const m = state.memory;
+            const cards = Math.min(MEMORY_MAX_PAIRS, memoryPairs().length) * 2;
+            if (!m.per) {
+                box.textContent = "De tool kiest zelf, met voorkeur voor rijen van 4 zoals in de e-learning.";
+            } else if (cards) {
+                const rows = [];
+                for (let left = cards; left > 0; left -= m.per) rows.push(Math.min(m.per, left));
+                box.textContent = `${cards} kaartjes: ${rows.join(" + ")}. Een onvolledige rij staat in het midden.`;
+            } else {
+                box.textContent = "";
+            }
+        }
+
+        function refreshMemoryPairs() {
+            const box = $("#me-pairs");
+            if (!box) return;
+            const pairs = memoryPairs();
+            refreshMemoryPerHint();
+            if (!pairs.length) {
+                box.innerHTML = `<span class="hint">Nog niets ingevuld.</span>`;
+                return;
+            }
+            const m = state.memory;
+            const field = (pair, side) => {
+                const value = side === "a" ? pair.a : pair.b;
+                const own = (m.eigen[memoryKey(pair.word)] || {})[side] !== undefined;
+                return `<input type="text" data-word="${escapeHtml(pair.word)}" data-side="${side}" value="${escapeHtml(value)}"
+                    class="${own ? "own" : ""}" autocomplete="off" autocapitalize="off" spellcheck="false"
+                    ${side === "b" ? `placeholder="zelfde als kaart A"` : ""}>`;
+            };
+            box.innerHTML = `<div class="me-pairs">
+                <span class="me-head">Kaart A</span><span></span><span class="me-head">Kaart B</span>
+                ${pairs.map((pair) => `${field(pair, "a")}<span class="pair-arrow">hoort bij</span>${field(pair, "b")}`).join("")}
+            </div>`;
+        }
+
+        function memoryLink() {
+            const m = state.memory;
+            const pairs = memoryPairs().filter((pair) => pair.a);
+            if (pairs.length < 3) return { problem: "Typ minstens 3 paren (6 kaartjes)." };
+            if (pairs.length > MEMORY_MAX_PAIRS) {
+                return { problem: `Er zijn ${pairs.length} paren. Het mogen er hoogstens ${MEMORY_MAX_PAIRS} zijn (20 kaartjes). Verdeel ze over twee oefeningen.` };
+            }
+            let url = `${TOOLS.memory.base}?a=${pairs.map((pair) => encItem(pair.a)).join("|")}`;
+            if (pairs.some((pair) => pair.b)) url += `&b=${pairs.map((pair) => encItem(pair.b)).join("|")}`;
+            if (m.per) url += `&per=${m.per}`;
+            if (m.terug === "tik") url += "&terug=tik";
+            if (m.tonen) url += `&tonen=${m.tonen}`;
+            if (m.luister) url += "&luister=ja";
+            url += textSizePart(m);
+            return { url, warning: "" };
+        }
+
+        // Eén kaartje laten verwijzen naar een ander bestand (suggesties
+        // bij 'Niet gevonden'): 'b:kat' wordt 'b:katten'.
+        function pointSpecTo(spec, kind, from, name, luister) {
+            if (!spec) return spec;
+            const parts = spec.split("~");
+            const prefix = kind === "beeld" ? "b:" : "g:";
+            const index = parts.findIndex((part) => part.toLowerCase().startsWith(prefix)
+                && part.slice(2).trim().toLowerCase() === from.toLowerCase());
+            if (index >= 0) {
+                parts[index] = prefix + name;
+                return parts.join("~");
+            }
+            const words = parts.filter((part) => !/^[bg]:/i.test(part)).join(" ").trim();
+            if (kind === "geluid" && luister && words.toLowerCase() === from.toLowerCase()
+                && !parts.some((part) => /^g:/i.test(part))) {
+                return `${spec}~g:${name}`;
+            }
+            return spec;
+        }
+
         // ---------- Afbeeldingen en opnames nakijken ----------
 
         function itemMedia(specs) {
@@ -2304,11 +2551,13 @@
         }
 
         function showMediaCheck() {
-            const box = $(`#${state.tool === "koppel" ? "ko" : "so"}-media-check`);
+            const box = $(`#${{ koppel: "ko", sorteer: "so", memory: "me" }[state.tool]}-media-check`);
             if (!box) return;
             const specs = state.tool === "koppel"
                 ? Object.values(pairExercise()).flat()
-                : sortExercise().flatMap((group) => [group.kop, ...group.kaarten]);
+                : state.tool === "memory"
+                    ? memoryPairs().slice(0, MEMORY_MAX_PAIRS).flatMap((pair) => [pair.a, pair.b])
+                    : sortExercise().flatMap((group) => [group.kop, ...group.kaarten]);
             const { images, sounds } = itemMedia(specs.filter(Boolean));
             const key = `${images.join(",")}|${sounds.join(",")}|${uploadReady}`;
             if (box.dataset.key === key) return;
@@ -2896,7 +3145,7 @@
                 const files = await listFolder(repo, folder);
                 const names = files
                     ? files.filter((name) => /\.(mp3|m4a|wav)$/i.test(name))
-                    : KNOWN_INSTRUCTIONS[repo].map((name) => `${name}.mp3`);
+                    : (KNOWN_INSTRUCTIONS[repo] || []).map((name) => `${name}.mp3`);
                 names.forEach((file) => {
                     const label = withoutExtension(file);
                     if (seen.has(label.toLowerCase())) return;
@@ -2934,7 +3183,7 @@
             box.classList.toggle("hidden", !volledig && !withAudioOnly);
             if (!volledig && !withAudioOnly) return;
             const m = state.media;
-            const withImage = !["klikklak", "koppel", "sorteer"].includes(tool);
+            const withImage = !["klikklak", "koppel", "sorteer", "memory"].includes(tool);
 
             if (withAudioOnly) {
                 box.innerHTML = audioFieldHtml(m);
@@ -3026,7 +3275,7 @@
             if (m.instructie) part += `&instructie=${enc(m.instructie)}`;
             if (state.tool === "dictee") {
                 part += dictationMediaPart();
-            } else if (!["klikklak", "koppel", "sorteer"].includes(state.tool)) {
+            } else if (!["klikklak", "koppel", "sorteer", "memory"].includes(state.tool)) {
                 if (m.beeld) part += `&beeld=${enc(m.beeld)}`;
                 if (m.audio) part += `&audio=${enc(m.audio)}`;
             }
@@ -3358,7 +3607,7 @@
                 } else {
                     showSingleCheck(box, sentence ? "zin" : "woord", sentence ? text : word);
                 }
-            } else if (tool === "koppel" || tool === "sorteer") {
+            } else if (tool === "koppel" || tool === "sorteer" || tool === "memory") {
                 showMediaCheck();
             } else if (tool === "flitser") {
                 const box = $("#f-woorden-audio");
@@ -3537,7 +3786,15 @@
             // Koppelen of sorteren.
             const part = state[state.tool];
             const soundKind = kind === "beeld" ? "beeld" : "geluid";
-            if (state.tool === "koppel") {
+            if (state.tool === "memory") {
+                memoryPairs().forEach((pair) => {
+                    ["a", "b"].forEach((side) => {
+                        const now = pair[side];
+                        const changed = pointSpecTo(now, soundKind, from, name, part.luister);
+                        if (changed !== now) setMemoryCard(pair.word, side, changed);
+                    });
+                });
+            } else if (state.tool === "koppel") {
                 part.vast = pointItemTo(part.vast, part.vastAls, soundKind, from, name, part.luister);
                 part.kaart = pointItemTo(part.kaart, part.kaartAls, soundKind, from, name, part.luister);
                 part.extra = pointItemTo(part.extra, part.kaartAls, soundKind, from, name, part.luister);
@@ -3963,7 +4220,7 @@
                 forgetFolder("assets", "afbeeldingen");
                 const stored = path.split("/").pop().replace(/\.(webp|jpe?g|png)$/i, "");
                 imageStatus.set(stored, { state: "nieuw", preview });
-                if (["koppel", "sorteer"].includes(state.tool)) {
+                if (["koppel", "sorteer", "memory"].includes(state.tool)) {
                     document.querySelectorAll(".audio-check").forEach((box) => {
                         box.dataset.key = "";
                     });
@@ -4123,6 +4380,7 @@
             // Koppelen en sorteren: vaste items, vakjes en kaartjes.
             if (state.tool === "koppel" && state.view === "klein") return 320;
             if (state.tool === "sorteer" && state.view === "klein") return 380;
+            if (state.tool === "memory" && state.view === "klein") return 420;
             return state.tool === "sleep" && state.view === "klein" ? 200 : 650;
         }
 
@@ -4138,13 +4396,14 @@
                     : state.tool === "flitser" ? flashLink()
                         : state.tool === "letterbord" ? boardLink()
                             : state.tool === "koppel" ? pairLink()
-                                : state.tool === "sorteer" ? sortLink() : sleepLink();
+                                : state.tool === "sorteer" ? sortLink()
+                                    : state.tool === "memory" ? memoryLink() : sleepLink();
             if (result.problem) return result;
             const noMedia = state.tool === "flitser" || state.tool === "letterbord";
             const url = result.url + (noMedia ? "" : mediaPart());
             const height = currentHeight();
             const transparent = state.tool === "klikklak" || state.tool === "flitser"
-                || (["sleep", "koppel", "sorteer"].includes(state.tool) && state.view === "klein");
+                || (["sleep", "koppel", "sorteer", "memory"].includes(state.tool) && state.view === "klein");
             const style = transparent ? "border:none;background:transparent;" : "border:none;";
             let extra = state.tool === "dictee" ? "" : ` allowtransparency="true"`;
             // De flitser mag in Genially naar volledig scherm.
@@ -4372,6 +4631,40 @@
                     luister: ["ja", "j", "yes", "1", "true"].includes(get("luister").toLowerCase()),
                     grootte: readTextSize(get("grootte")),
                 });
+            } else if (path.includes("/memory")) {
+                const raw = (name) => (get(name) ? get(name).split("|").map((x) => x.trim()) : []);
+                const bRaw = raw("b");
+                const pairs = raw("a").map((a, index) => ({ a, b: bRaw[index] || "" })).filter((pair) => pair.a);
+                if (pairs.length < 2) return "In deze memorylink staan geen kaartjes (a=).";
+                state.tool = "memory";
+                const fa = fieldFromItems(pairs.map((pair) => pair.a));
+                const words = itemList(fa.text);
+                // Kaart B: de weergave die het minst apart aangepast moet worden.
+                const looks = MEMORY_B_LOOKS.map((look) => look.value);
+                const misses = (look) => pairs.filter((pair, index) =>
+                    (look === "zelfde" ? "" : itemSpec(words[index] || "", look)) !== pair.b).length;
+                const bLook = looks.reduce((best, look) => (misses(look) < misses(best) ? look : best), "zelfde");
+                const eigen = {};
+                pairs.forEach((pair, index) => {
+                    const word = words[index] || pair.a;
+                    const autoA = itemSpec(word, fa.look);
+                    const autoB = bLook === "zelfde" ? "" : itemSpec(word, bLook);
+                    const own = {};
+                    if (pair.a !== autoA) own.a = pair.a;
+                    if (pair.b !== autoB) own.b = pair.b;
+                    if (Object.keys(own).length) eigen[memoryKey(word)] = own;
+                });
+                state.memory = Object.assign(fresh.memory, {
+                    woorden: words.join(", "),
+                    aAls: fa.look,
+                    bAls: bLook,
+                    eigen,
+                    per: Math.min(10, Math.max(0, Number.parseInt(get("per"), 10) || 0)),
+                    terug: ["tik", "klik"].includes(get("terug").toLowerCase()) ? "tik" : "vanzelf",
+                    tonen: Math.min(30, Math.max(0, Number.parseInt(get("tonen"), 10) || 0)),
+                    luister: ["ja", "j", "yes", "1", "true"].includes(get("luister").toLowerCase()),
+                    grootte: readTextSize(get("grootte")),
+                });
             } else if (path.includes("/sorteer")) {
                 const list = (name) => get(name).split("|").map((x) => x.trim()).filter(Boolean);
                 const heads = list("groep").slice(0, 4);
@@ -4460,6 +4753,7 @@
             else if (state.tool === "letterbord") renderBoardForm();
             else if (state.tool === "koppel") renderPairForm();
             else if (state.tool === "sorteer") renderSortForm();
+            else if (state.tool === "memory") renderMemoryForm();
             else renderSleepForm();
             $("#view-card").classList.toggle("hidden", state.tool === "flitser" || state.tool === "letterbord");
             renderView();
@@ -4476,6 +4770,7 @@
                     sleep: "Alleen het woord (of de zin) en de kaartjes, met een doorzichtige achtergrond.",
                     koppel: "Alleen de oefening, met een doorzichtige achtergrond.",
                     sorteer: "Alleen de oefening, met een doorzichtige achtergrond.",
+                    memory: "Alleen de kaartjes, met een doorzichtige achtergrond.",
                 },
                 volledig: {
                     dictee: "Met instructie-audio, luisterknop en afbeelding. Om los te gebruiken. Hier kun je ook meerdere woorden na elkaar zetten.",
@@ -4483,6 +4778,7 @@
                     sleep: "Met instructie-audio, afbeelding en audio. Om los te gebruiken.",
                     koppel: "Met instructie-audio bovenaan. Om los te gebruiken.",
                     sorteer: "Met instructie-audio bovenaan. Om los te gebruiken.",
+                    memory: "Met instructie-audio bovenaan. Om los te gebruiken.",
                 },
             };
             $("#view-hint").textContent = hints[state.view][state.tool] || "";
