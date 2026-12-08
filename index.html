@@ -830,6 +830,10 @@
         // er alleen daar staan.
         const AUDIO_BASE = `${ROOT}assets/audio/`;
         const IMAGE_BASE = `${ROOT}assets/afbeeldingen/`;
+        // Afbeeldingen uit de methode: privé repository ligolimino/afbeeldingen-methode,
+        // online gezet via Cloudflare. lijst.json bevat hun namen.
+        const METHODE_ROOT = "https://letterlab-beelden.alfacbelimino1.workers.dev/";
+        const METHODE_IMAGE_BASE = `${METHODE_ROOT}afbeeldingen/`;
         const OLD_WORD_AUDIO = `${ROOT}klikklak/assets/audio/woorden/`;
         const OLD_SENTENCE_AUDIO = `${ROOT}sleepoefening/assets/audio/oefeningen/`;
 
@@ -3486,7 +3490,7 @@
         function imageCandidates(name) {
             const file = encodeURIComponent(name);
             const own = `${ROOT}${TOOLS[state.tool].repo}/assets/afbeeldingen/`;
-            return [IMAGE_BASE, own].flatMap((folder) => IMAGE_TYPES.map((type) => folder + file + type));
+            return [IMAGE_BASE, METHODE_IMAGE_BASE, own].flatMap((folder) => IMAGE_TYPES.map((type) => folder + file + type));
         }
 
         async function lookupImage(name) {
@@ -3678,6 +3682,22 @@
             return null;
         }
 
+        // Namen van de methode-afbeeldingen (één keer per sessie opgehaald).
+        let methodeList = null;
+        async function methodeImages() {
+            if (methodeList) return methodeList;
+            try {
+                const response = await fetch(`${METHODE_ROOT}lijst.json`, { cache: "no-cache" });
+                if (!response.ok) throw new Error(response.status);
+                const names = await response.json();
+                methodeList = Array.isArray(names) ? names : [];
+            } catch {
+                // Niet bereikbaar: dan alleen de suggesties uit assets.
+                return [];
+            }
+            return methodeList;
+        }
+
         // Alle bestaande bestanden waaruit gekozen kan worden.
         async function suggestionPool(kind, query) {
             const pool = [];
@@ -3686,6 +3706,7 @@
             });
             if (kind === "beeld") {
                 add((await listFolder("assets", "afbeeldingen"))?.filter((f) => /\.(webp|jpe?g|png)$/i.test(f)), IMAGE_BASE);
+                add((await methodeImages()).map((name) => `${name}.webp`), METHODE_IMAGE_BASE);
             } else {
                 const first = plainName(query).charAt(0);
                 if (first) add((await listFolder("assets", `audio/woorden/${first}`))?.filter((f) => /\.mp3$/i.test(f)), `${AUDIO_BASE}woorden/${first}/`);
