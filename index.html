@@ -2785,13 +2785,15 @@
             lezen: "Bij een klik hoort de cursist de klank of het getal.",
             groot: "Bij een klik hoort de cursist de klank en verschijnt de letter groot in beeld.",
             schrijven: "Bij een klik hoort de cursist de klank en ziet hij het schrijffilmpje. Getallen vanaf 10, en letters zonder filmpje, verschijnen groot.",
+            uitspraak: "Bij een klik ziet en hoort de cursist het uitspraakfilmpje. Letters zonder filmpje verschijnen groot, met de klank.",
         };
         const BOARD_DIGITS = reeks(0, 9);
         const BOARD_ICONS = [
-            { value: "", label: "Automatisch", hint: "Klank: oor. Grote letter: leesblad. Schrijffilmpje: potlood." },
+            { value: "", label: "Automatisch", hint: "Klank: oor. Grote letter: leesblad. Schrijffilmpje: potlood. Uitspraakfilmpje: mond." },
             { value: "lezen", label: "Leesblad", hint: "" },
             { value: "luisteren", label: "Oor", hint: "" },
             { value: "schrijven", label: "Potlood", hint: "" },
+            { value: "uitspraak", label: "Mond", hint: "" },
             { value: "geen", label: "Geen", hint: "" },
         ];
 
@@ -2826,6 +2828,7 @@
                     <button data-mode="lezen">Klank</button>
                     <button data-mode="groot">Klank + grote letter</button>
                     <button data-mode="schrijven">Klank + schrijffilmpje</button>
+                    <button data-mode="uitspraak">Uitspraakfilmpje</button>
                 </div>
                 <p class="hint" id="b-mode-hint"></p>
 
@@ -4740,11 +4743,11 @@
                 state.letterbord = {
                     rows,
                     active: rows.findIndex((row) => Array.isArray(row)),
-                    modus: ["lezen", "groot", "schrijven"].includes(get("modus").toLowerCase())
+                    modus: ["lezen", "groot", "schrijven", "uitspraak"].includes(get("modus").toLowerCase())
                         ? get("modus").toLowerCase() : "schrijven",
                     uitlijning: ["links", "rechts", "spreiden", "uitrekken"].includes(get("uitlijning").toLowerCase())
                         ? get("uitlijning").toLowerCase() : "midden",
-                    icoon: ["lezen", "luisteren", "schrijven", "geen"].includes(get("icoon").toLowerCase())
+                    icoon: ["lezen", "luisteren", "schrijven", "uitspraak", "geen"].includes(get("icoon").toLowerCase())
                         ? get("icoon").toLowerCase() : "",
                 };
             } else {
